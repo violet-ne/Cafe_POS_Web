@@ -1,6 +1,6 @@
 import express from 'express';
 import cors from 'cors';
-import mysql from 'mysql2';
+import mysql from 'mysql2/promise';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -18,12 +18,13 @@ const pool = await mysql.createPool({
   waitForConnections: true,
   connectionLimit: 10,
   queueLimit: 0,
+  socketPath: '/tmp/mysql.sock',
 });
 
 // Health check
 app.get('/api/health', async (req, res) => {
   try {
-    const [rows] = await mysql.pool.query('SELECT 1 as ok');
+    const [rows] = await pool.query('SELECT 1 as ok');
     res.json({ ok: true, message: 'Cafe POS API is running' });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
@@ -33,7 +34,7 @@ app.get('/api/health', async (req, res) => {
 // Get all products
 app.get('/api/products', async (req, res) => {
   try {
-    const [rows] = await mysql.pool.query(
+    const [rows] = await pool.query(
       'SELECT id, name, price_cents, category, image_emoji FROM products ORDER BY category, name'
     );
     res.json({
@@ -55,7 +56,7 @@ app.get('/api/products', async (req, res) => {
 app.get('/api/products/:category', async (req, res) => {
   try {
     const category = req.params.category;
-    const [rows] = await mysql.pool.query(
+    const [rows] = await pool.query(
       'SELECT id, name, price_cents, category, image_emoji FROM products WHERE category = ? ORDER BY name',
       [category]
     );
@@ -78,7 +79,7 @@ app.get('/api/products/:category', async (req, res) => {
 // Get categories
 app.get('/api/categories', async (req, res) => {
   try {
-    const [rows] = await mysql.pool.query('SELECT DISTINCT category FROM products ORDER BY category');
+    const [rows] = await pool.query('SELECT DISTINCT category FROM products ORDER BY category');
     res.json({
       success: true,
       categories: rows.map(r => r.category),
@@ -91,7 +92,7 @@ app.get('/api/categories', async (req, res) => {
 // Get all orders
 app.get('/api/orders', async (req, res) => {
   try {
-    const [rows] = await mysql.pool.query(`
+    const [rows] = await pool.query(`
       SELECT 
         o.id,
         o.order_number,
@@ -128,17 +129,17 @@ app.post('/api/orders', async (req, res) => {
     const { items, total, paid, change } = req.body;
     
     // Generate order number
-    const [result] = await mysql.pool.query('SELECT MAX(order_number) as max_num FROM orders');
+    const [result] = await pool.query('SELECT MAX(order_number) as max_num FROM orders');
     const orderNumber = (result[0].max_num || 0) + 1;
     
     const orderData = { order_number: orderNumber, total: total, paid: paid, change: change, time: new Date() };
     
     // Insert order
-    const [orderResult] = await mysql.pool.query('INSERT INTO orders SET ?', orderData);
+    const [orderResult] = await pool.query('INSERT INTO orders SET ?', orderData);
     
     // Insert order items
     for (const item of items) {
-      await mysql.pool.query(`
+      await pool.query(`
         INSERT INTO order_items (order_id, product_id, name, price_cents, qty, subtotal_cents)
         VALUES (?, ?, ?, ?, ?, ?)
       `, [
@@ -164,8 +165,8 @@ app.post('/api/orders', async (req, res) => {
 // Reset data (for development)
 app.post('/api/reset', async (req, res) => {
   try {
-    await mysql.pool.query('DELETE FROM order_items');
-    await mysql.pool.query('DELETE FROM orders');
+    await pool.query('DELETE FROM order_items');
+    await pool.query('DELETE FROM orders');
     res.json({ success: true, message: 'Data reset successfully' });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
